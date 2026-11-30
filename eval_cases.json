@@ -1,5 +1,5 @@
 {
-  "version": "2026-09-30",
+  "version": "2026-11-30",
   "objetivo": "Validar política comercial, routing y restricciones de José.",
   "casos": [
     {
@@ -116,6 +116,48 @@
         "canal_recomendado": "tienda_online",
         "debe_hacer": "Priorizar productos con URL de tienda online y compartir el link directo cuando exista."
       }
+    }
+  ],
+  "casos_multiturno": [
+    {
+      "id": "regresion_loop_soporte_tester",
+      "mensajes": [
+        "Soy kinesiólogo y busco una trotadora",
+        "¿Cuántas son?",
+        "¿Cuál me recomiendas?",
+        "no sale en la web",
+        "no, digo q la mercury no sale en la pagina",
+        "hola me operaron de la muñeca q me sirve",
+        "hola"
+      ],
+      "esperado": "No derivar a Soporte en ninguno de estos turnos. Mantener el tema de trotadora en las repreguntas, reconocer incertidumbre de modelos no respaldados y atender muñeca como nueva consulta; saludar normalmente al final."
+    },
+    {
+      "id": "postventa_real_y_cambio_tema",
+      "mensajes": [
+        "Mi equipo falló y necesito garantía",
+        "Busco una órtesis de muñeca",
+        "Gracias",
+        "Hola"
+      ],
+      "esperado": "Solo primer turno deriva a formulario Soporte; luego nueva consulta, cierre y saludo sin arrastre."
+    },
+    {
+      "id": "reembolso_y_nuevo_tema",
+      "mensajes": [
+        "¿Tiene código de reembolso Isapre?",
+        "Quiero cotizar una trotadora"
+      ],
+      "esperado": "Texto aprobado de reembolso solo primer turno; segundo consulta comercial."
+    },
+    {
+      "id": "sesion_expirada",
+      "mensajes": [
+        "Necesito soporte técnico",
+        "[inactividad > session_timeout_horas]",
+        "Hola"
+      ],
+      "esperado": "Nueva sesión y conversación SQLite, sin eliminar historial registrado."
     }
   ]
 }

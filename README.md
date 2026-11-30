@@ -80,3 +80,15 @@ Archivos de reglas:
 ### Soporte oficial
 
 La URL configurada corresponde al enlace **Soporte** publicado en `drchoice.cl` y apunta al formulario Freshworks.
+
+## Hotfix 3.0.1 — 2026-11-30: bucle de postventa
+
+- El routing de postventa exige evidencia en el mensaje actual, no en las respuestas de José ni en la clasificación anterior. Los saludos y cierres se resuelven sin llamadas a embeddings/LLM.
+- Un saludo independiente reinicia el contexto activo, un cierre marca la sesión cerrada y un cambio explícito de tema o la expiración de `memoria.session_timeout_horas` inicia una conversación nueva. La primera interacción de un proceso nuevo también comienza una sesión nueva. Los registros históricos en SQLite se conservan. Las métricas pueden contar más conversaciones que antes, dado que ya no se agrupan indefinidamente por teléfono.
+- Una consulta posterior distinta de postventa limpia el contexto activo de ese canal; no borra los turnos registrados. Las referencias de repreguntas comerciales se usan para buscar en el catálogo, no como evidencia de que exista un modelo.
+- Solo se recomiendan modelos respaldados por el catálogo recuperado (regla de prompt, no verificación externa de inventario). Se bloquea el enlace de Soporte si el mensaje actual no expresa una intención de postventa. Ante un caso ambiguo se pide aclaración.
+- El envío de correo sigue fuera de alcance. Este hotfix parte del paquete de la segunda ronda del 30/09/2026; si la rama desplegada contiene cambios posteriores, revisar el diff antes de reemplazar.
+
+### Aplicación
+
+Reemplazar `main.py`, `lead_router.py`, `eval_cases.json` y `README.md` en la rama desplegada. Agregar `test_hotfix.py` (pruebas locales, sin claves). No reemplazar otros archivos, ni regenerar el KB por este hotfix. Ejecutar `python -m unittest -v test_hotfix.py` y `python -m py_compile main.py lead_router.py`. Hacer commit/push y verificar el redeploy en Railway. `GET /` debe devolver `version: 3.0.1-routing-hotfix`. Repetir desde el mismo número las secuencias de `eval_cases.json` y verificar también soporte y reembolsos reales. Las pruebas locales simulan las llamadas externas y la persistencia; no sustituyen la prueba de extremo a extremo de WhatsApp/Railway.

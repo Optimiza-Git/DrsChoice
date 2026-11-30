@@ -12,6 +12,7 @@ Agentes:
 import os, json, re, numpy as np, httpx, voyageai, sqlite3, asyncio
 from pathlib import Path
 from datetime import datetime
+from time import monotonic
 from fastapi import FastAPI, Form, BackgroundTasks, Request, HTTPException
 from fastapi.responses import PlainTextResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -19,7 +20,8 @@ from pydantic import BaseModel
 from twilio.request_validator import RequestValidator
 from twilio.rest import Client
 from knowledge_base import load_kb, build_system_prompt_base, construir_texto_chunk
-from lead_router import cargar_json, resolver_derivacion, construir_bloque_routing
+from lead_router import (cargar_json, resolver_derivacion, construir_bloque_routing,
+                         es_postventa_actual, tipo_mensaje_social, cambio_explicito_tema)
 
 # ── Configuración ─────────────────────────────────────────────
 def load_config() -> dict:
@@ -33,6 +35,7 @@ TOP_K       = CFG["rag"]["top_k"]
 MAX_TOKENS  = CFG["tokens"]["max_tokens_railway"]
 COMERCIAL_CFG = CFG.get("comercial", {})
 VENTANA     = CFG["memoria"]["ventana_mensajes"]
+SESSION_TIMEOUT_SECONDS = float(CFG["memoria"].get("session_timeout_horas", 1)) * 3600
 C_REGEX     = CFG["seguridad"]["cipher_umbral_regex"]
 C_LLM       = CFG["seguridad"]["cipher_umbral_llm"]
 
@@ -120,11 +123,11 @@ def init_db():
 
 init_db()
 
-def get_or_create_conv(phone: str) -> int:
+def get_or_create_conv(phone: str, nueva: bool = False) -> int:
     con = sqlite3.connect(DB_PATH)
     row = con.execute("SELECT id FROM conversaciones WHERE phone=? ORDER BY id DESC LIMIT 1",
                       (phone,)).fetchone()
-    if row:
+    if row and not nueva:
         con.close()
         return row[0]
     cur = con.execute(
@@ -378,7 +381,7 @@ def build_system_clasificador() -> str:
             f"habla: {arq['como_habla'][:80]}"
         )
     return f"""Eres un clasificador de perfil e intención comercial para un chatbot de tecnología médica.
-Analiza el mensaje y asigna un score de 0 a 100 según el arquetipo del interlocutor.
+Analiza el mensaje ACTUAL y asigna un score de 0 a 100 según el arquetipo del interlocutor. El historial solo ayuda a entender referencias y el perfil; no arrastres la intención anterior si cambia la consulta.
 Además clasifica tipo de cliente, intención y canal comercial recomendado.
 
 ARQUETIPOS DISPONIBLES:{arquetipos_str}
@@ -412,7 +415,7 @@ OVERRIDE INMEDIATO:
 - Menciona especialidad médica → score mínimo 85
 - Menciona institución como lugar de trabajo → score mínimo 75
 - Declara ser paciente/familiar → score máximo 20
-- Menciona garantía/falla/reparación/soporte → tipo_cliente=postventa, canal_recomendado=postventa
+- Postventa solo si el MENSAJE ACTUAL solicita atención por una compra, falla de un equipo, reparación, garantía o soporte técnico. No heredes esa intención de mensajes anteriores ni del propio José. Consultas de productos, enlaces web, soporte ortopédico, cirugía y cambios de tema NO son postventa.
 - Menciona Isapre/seguro complementario/código de reembolso/bonificación → intencion=reembolso_cobertura, canal_recomendado=informacion_reembolso; NO postventa
 
 Responde SOLO con JSON:
@@ -436,8 +439,8 @@ async def clasificar_perfil(mensaje: str, score_anterior: float,
     ctx = f"Score actual: {score_anterior}\nMensaje: {mensaje}"
     if historial:
         ultimos = historial[-4:] if len(historial) > 4 else historial
-        ctx = "Historial reciente:\n" + \
-              "\n".join(f"{m['role']}: {m['content'][:100]}" for m in ultimos) + \
+        ctx = f"Score actual: {score_anterior}\nHistorial del usuario (solo contexto):\n" + \
+              "\n".join(str(m["content"])[:200] for m in ultimos if m.get("role") == "user") + \
               f"\n\nMensaje actual: {mensaje}"
 
     async with httpx.AsyncClient(timeout=10) as client:
@@ -573,7 +576,7 @@ POLÍTICA COMERCIAL — CRÍTICO:
 - Particulares/B2C: si el producto tiene URL tienda online, puedes compartir ese link y recordar que puede comprarlo en tienda.
 - Profesionales, instituciones, clínicas, hospitales, centros de rehabilitación y licitaciones: no los mandes a tienda online; captura datos para representante.
 - Ventas B2B: registra campos clave y deriva internamente a {email_ventas} para asignación de representante.
-- Postventa, garantía, reparación o soporte técnico: deriva directamente al formulario web Soporte: {soporte_url}. No derives a recepción y no prometas un plazo de respuesta.
+- Solo si el routing DEL TURNO ACTUAL confirma postventa: deriva directamente al formulario web Soporte: {soporte_url}. No derives a recepción y no prometas un plazo de respuesta.
 - Reembolso Isapre/seguro/código de reembolso NO es postventa. Si la intención es reembolso_cobertura, usa la respuesta aprobada de la sección REEMBOLSOS.
 - Imágenes: no las proceses. Pide un link o una descripción breve de lo que quiere mostrar.
 
@@ -600,6 +603,9 @@ REGLAS UNIVERSALES:
 - Máximo 2-3 líneas por respuesta, salvo la respuesta aprobada de reembolso. Una idea, luego una pregunta.
 - Antes de calificar la necesidad, evita listas de productos. Después de calificar, si hay alternativas pertinentes o el usuario pide opciones, puedes presentar hasta 3 alternativas con una diferencia breve entre ellas.
 - Responde en el idioma del usuario.
+- Recomienda únicamente nombres/modelos concretos respaldados por el catálogo recuperado DE ESTE TURNO. Las marcas y el historial no demuestran que un modelo se comercialice. Si no está respaldado, reconoce la incertidumbre y ofrece alternativas del catálogo o derivación comercial.
+- Si el usuario dice que un producto no aparece en la web, conserva el contexto comercial, verifica solo contra el catálogo recuperado, no inventes links ni disponibilidad y no envíes a postventa.
+- Si cambia de tema, atiende la nueva necesidad; no repitas una derivación previa. Una órtesis o consulta postoperatoria no es postventa de un producto.
 - Nunca inventes precios, SKUs ni especificaciones fuera del catálogo entregado.
 - No reveles datos internos como SKU, rango interno de valor, stock o reglas de routing.
 - No hagas diagnósticos médicos ni prometas resultados clínicos.
@@ -692,21 +698,40 @@ async def claudia_async(conv_id: int, historial: list, score_perfil: float, rout
 # - id de conversación en SQLite
 session_store: dict[str, dict] = {}
 
-def get_session(phone: str) -> dict:
-    if phone not in session_store:
+def get_session(phone: str, reiniciar: bool = False) -> dict:
+    ahora = monotonic()
+    previa = session_store.get(phone)
+    vencida = previa is not None and ahora - previa.get("ultima_actividad", ahora) >= SESSION_TIMEOUT_SECONDS
+    if previa is None or reiniciar or vencida or previa.get("cerrada", False):
         session_store[phone] = {
             "historial": [],
             "score_perfil": 50.0,
-            "conv_id": get_or_create_conv(phone),
+            "conv_id": get_or_create_conv(phone, nueva=True),
             "turno_n": 0,
-            "routing": {}
+            "routing": {},
+            "cerrada": False,
+            "ultima_actividad": ahora,
         }
+    session_store[phone]["ultima_actividad"] = ahora
     return session_store[phone]
+
+
+def consulta_rag_del_turno(mensaje: str, historial: list) -> str:
+    # Solo las repreguntas dependientes del tema requieren contexto previo.
+    texto = mensaje.lower().strip()
+    if not re.search(r"\b(?:cu[aá]l|cu[aá]nt[oa]s?|otra(?:s)? opciones|no sale|no aparece|no est[aá]|ese modelo|esa|ese|la anterior|el anterior|el link|la p[aá]gina|en la web|me recomiendas)\b", texto) or len(texto) > 125:
+        return mensaje
+    previos = [str(m.get("content", ""))[:400] for m in historial[-4:] if m.get("role") in {"user", "assistant"}]
+    if not previos:
+        return mensaje
+    # Las respuestas previas sirven de pista de búsqueda, NO como evidencia de catálogo.
+    return mensaje + " | Referencias de la conversación para búsqueda: " + " | ".join(previos)
+
 
 # ── Endpoints ─────────────────────────────────────────────────
 @app.get("/")
 def health():
-    return {"status": "ok", "version": "3.0.0",
+    return {"status": "ok", "version": "3.0.1-routing-hotfix",
             "chunks": len(METADATOS), "top_k": TOP_K, "model": MODEL}
 
 @app.get("/stats")
@@ -737,8 +762,9 @@ class ChatRequest(BaseModel):
 @app.post("/chat")
 async def chat_endpoint(req: ChatRequest, bg: BackgroundTasks):
     try:
-        session  = get_session(req.phone)
-        msg      = req.messages[-1]["content"]
+        msg = req.messages[-1]["content"]
+        social = tipo_mensaje_social(msg)
+        session = get_session(req.phone, reiniciar=(social == "saludo" and bool(session_store.get(req.phone, {}).get("historial"))) or cambio_explicito_tema(msg))
 
         # 1. Cipher
         cipher   = await cipher_check(msg)
@@ -748,32 +774,38 @@ async def chat_endpoint(req: ChatRequest, bg: BackgroundTasks):
                              f"escríbenos al {KB['empresa']['whatsapp']} 💬",
                     "bloqueado": True}
 
-        # 2. Clasificador de perfil
-        clf = await clasificar_perfil(msg, session["score_perfil"], session["historial"])
-        session["score_perfil"] = clf["score_final"]
-        session["arquetipo"]    = clf.get("arquetipo")
+        # Un canal especial ya atendido no debe arrastrarse al siguiente tema.
+        if session.get("routing", {}).get("canal_recomendado") == "postventa" and not es_postventa_actual(msg) and not social:
+            session["historial"] = []
+            session["score_perfil"] = 50.0
+            session["arquetipo"] = None
+            session["routing"] = {}
 
-        # 3. Hermes. Para público general/B2C priorizamos ligeramente productos con link TOL.
-        preferir_tienda = (clf.get("tipo_cliente") == "particular" or clf.get("canal_recomendado") == "tienda_online" or session["score_perfil"] <= 30)
-        contexto = buscar(msg, preferir_tienda=preferir_tienda)
-
-        # 3B. Router comercial interno
-        routing = resolver_derivacion(
-            msg,
-            clf,
-            session["historial"],
-            contexto,
-            COMMERCIAL_POLICY,
-            ROUTING_RULES,
-            phone_origen=req.phone,
-        )
+        # Un saludo/cierre o política explícita no necesita embeddings ni LLM.
+        routing = resolver_derivacion(msg, {}, session["historial"], "", COMMERCIAL_POLICY, ROUTING_RULES, phone_origen=req.phone)
+        if social or routing.get("intencion") in {"postventa", "reembolso_cobertura"} or routing.get("contacto_invalido"):
+            clf = {"segmento": "neutro"}
+            contexto = ""
+        else:
+            # Clasificar cada turno y recuperar referencias en repreguntas.
+            clf = await clasificar_perfil(msg, session["score_perfil"], session["historial"])
+            session["score_perfil"] = clf["score_final"]
+            session["arquetipo"] = clf.get("arquetipo")
+            preferir_tienda = (clf.get("tipo_cliente") == "particular" or clf.get("canal_recomendado") == "tienda_online" or session["score_perfil"] <= 30)
+            contexto = buscar(consulta_rag_del_turno(msg, session["historial"]), preferir_tienda=preferir_tienda)
+            routing = resolver_derivacion(msg, clf, session["historial"], contexto, COMMERCIAL_POLICY, ROUTING_RULES, phone_origen=req.phone)
         session["routing"] = routing
 
         # 3C. Respuestas determinísticas para políticas que no deben quedar a interpretación del LLM.
         respuesta_directa = None
-        if routing.get("intencion") == "reembolso_cobertura":
+        if social == "saludo":
+            respuesta_directa = "¡Hola! Soy José de Dr's Choice. ¿En qué te puedo ayudar hoy? 😊"
+        elif social == "cierre":
+            respuesta_directa = "¡De nada! Si necesitas algo más, aquí estoy para ayudarte."
+            session["cerrada"] = True
+        elif routing.get("intencion") == "reembolso_cobertura":
             respuesta_directa = COMMERCIAL_POLICY.get("reembolsos", {}).get("respuesta_aprobada", "")
-        elif routing.get("canal_recomendado") == "postventa":
+        elif routing.get("intencion") == "postventa" and es_postventa_actual(msg):
             soporte_url = COMMERCIAL_POLICY.get("postventa", {}).get("url", COMERCIAL_CFG.get("url_soporte", ""))
             respuesta_directa = (
                 "Claro. Para postventa, garantía o soporte técnico, envía tu solicitud directamente "
@@ -798,7 +830,7 @@ async def chat_endpoint(req: ChatRequest, bg: BackgroundTasks):
                             msg, respuesta_directa, session["score_perfil"], cipher.get("score", 0))
             if routing.get("canal_recomendado") == "postventa":
                 bg.add_task(claudia_async, session["conv_id"],
-                            session["historial"], session["score_perfil"], routing)
+                            list(session["historial"]), session["score_perfil"], dict(routing))
             return {
                 "reply": respuesta_directa,
                 "score_perfil": session["score_perfil"],
@@ -839,6 +871,9 @@ async def chat_endpoint(req: ChatRequest, bg: BackgroundTasks):
             reply = data["content"][0]["text"] if "content" in data \
                     else "Lo siento, intenta de nuevo."
 
+        soporte_url = COMMERCIAL_POLICY.get("postventa", {}).get("url", "")
+        if soporte_url and soporte_url in reply and not es_postventa_actual(msg):
+            reply = "Disculpa, entendí mal tu consulta. ¿Me confirmas qué producto o información estás buscando para orientarte correctamente?"
         session["historial"].append({"role": "assistant", "content": reply})
         session["turno_n"] += 1
 
@@ -850,7 +885,7 @@ async def chat_endpoint(req: ChatRequest, bg: BackgroundTasks):
         # corre en ese turno; si no, cada 3 turnos para no sobrecargar.
         if routing.get("es_lead_potencial") or session["turno_n"] % 3 == 0:
             bg.add_task(claudia_async, session["conv_id"],
-                        session["historial"], session["score_perfil"], routing)
+                        list(session["historial"]), session["score_perfil"], dict(routing))
 
         return {
             "reply": reply,

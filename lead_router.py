@@ -30,11 +30,47 @@ REEMBOLSO_COBERTURA_KW = [
     "cobertura de reembolso", "cobertura seguro", "institucion beneficiadora",
     "institución beneficiadora", "fonasa"
 ]
-POSTVENTA_KW = [
-    "postventa", "post venta", "garantia", "garantía", "falla", "fallo",
-    "reclamo", "reparacion", "reparación", "servicio tecnico", "servicio técnico",
-    "soporte", "seguimiento", "devolucion", "devolución", "cambio", "no funciona"
+# Solo evidencia del mensaje ACTUAL, con límites de palabras. No tratar "soporte"
+# (p. ej. soporte de muñeca), "cambio de tema" o "seguimiento" como postventa.
+POSTVENTA_PATTERNS = [
+    r"\bpost[ -]?venta\b",
+    r"\b(?:servicio|soporte|asistencia) tecnic[oa]\b",
+    r"\b(?:tramitar|solicitar|hacer valer|activar|necesito|requiero|por) (?:la |una |mi )?garantia\b",
+    r"\b(?:mi|nuestro|nuestra|el equipo que compre|el producto que compre)\b.{0,90}\b(?:fall[oa]|fallo|falla|no funciona|dejo de funcionar|se rompio|se descompuso|averiad[oa])\b",
+    r"\b(?:mi equipo|mi producto|mi trotadora|mi dispositivo|mi compra|mi pedido)\b.{0,90}\b(?:reparar|reparacion|garantia|devolucion|cambiar|reclamo|no llego|no funciona)\b",
+    r"\b(?:quiero|necesito|solicito|quisiera)\s+(?:hacer |tramitar |una |un )?(?:devolucion|reclamo|reparacion)\b",
+    r"\b(?:devolver|reparar|cambiar)\s+(?:el |la |mi |un |una )?(?:producto|equipo|trotadora|pedido|compra|dispositivo)\b",
+    r"\b(?:estado|seguimiento)\s+(?:de |del )?(?:mi |el )?(?:pedido|compra|reparacion)\b",
+    r"\b(?:formulario|link|enlace)\s+(?:de |del )?soporte\b",
 ]
+
+
+def es_postventa_actual(mensaje: str) -> bool:
+    texto = normalizar(mensaje or "")
+    if es_consulta_reembolso_cobertura(texto):
+        return False
+    # Garantía como condición de una compra futura no es solicitud de postventa.
+    if re.search(r"\b(?:que|cuanta|cuanto|cual|tiene|tienen|incluye)\b.{0,35}\bgarantia\b", texto) and not re.search(r"\b(?:compre|fallo|falla|no funciona|reclamo|reparacion)\b", texto):
+        return False
+    if re.search(r"\b(?:no necesito|no quiero|no busco|no es|no estoy pidiendo)\s+(?:el |la |un |una )?(?:post[ -]?venta|soporte tecnico|garantia)\b", texto):
+        return False
+    return any(re.search(patron, texto) for patron in POSTVENTA_PATTERNS)
+
+
+def tipo_mensaje_social(mensaje: str) -> str | None:
+    texto = re.sub(r"[^a-z0-9 ]", " ", normalizar(mensaje or ""))
+    texto = " ".join(texto.split())
+    if texto in {"hola", "holaa", "hola jose", "hola buenos dias", "hola buenas tardes", "hola buenas noches", "buenos dias", "buen dia", "buenas tardes", "buenas noches", "buenas", "hola que tal", "hola como estas"}:
+        return "saludo"
+    if texto in {"gracias", "muchas gracias", "ok gracias", "perfecto gracias", "listo gracias", "chao", "adios", "hasta luego", "eso es todo", "muchas gracias por tu ayuda"}:
+        return "cierre"
+    return None
+
+
+def cambio_explicito_tema(mensaje: str) -> bool:
+    return bool(re.search(r"\b(?:otra consulta|otro tema|cambiando de tema|cambio de tema|nueva consulta|empecemos de nuevo|partamos de nuevo|reiniciar conversacion)\b", normalizar(mensaje or "")))
+
+
 LICITACION_KW = [
     "licitacion", "licitación", "concurso", "bases", "propuesta", "adjudicacion",
     "adjudicación", "mercado publico", "mercado público", "compra publica", "compra pública"
@@ -84,7 +120,7 @@ def validar_telefono_chile(valor: str | None) -> bool:
 
 
 def _texto_historial(historial: list | None, mensaje: str) -> str:
-    return "\n".join([str(m.get("content", "")) for m in (historial or [])] + [mensaje or ""])
+    return "\n".join([str(m.get("content", "")) for m in (historial or []) if m.get("role") == "user"] + [mensaje or ""])
 
 
 def extraer_datos_contacto(historial: list | None, mensaje: str, phone_origen: str | None = None) -> dict[str, Any]:
@@ -130,44 +166,68 @@ def es_consulta_reembolso_cobertura(mensaje: str, historial: list | None = None)
     return any(normalizar(k) in texto for k in REEMBOLSO_COBERTURA_KW)
 
 
+def _contiene_kw(texto: str, palabras: list) -> bool:
+    return any(re.search(r"(?<!\w)" + re.escape(normalizar(k)) + r"(?!\w)", texto) for k in palabras)
+
+
 def inferir_tipo_cliente(mensaje: str, clasificador: dict | None = None, historial: list | None = None) -> str:
-    texto = normalizar(" ".join([
-        mensaje or "",
-        " ".join(str(m.get("content", "")) for m in (historial or [])[-6:]),
-        json.dumps((clasificador or {}).get("datos", {}), ensure_ascii=False)
-    ]))
-    # Reembolso Isapre/seguro es información administrativa, no postventa técnica.
-    if not es_consulta_reembolso_cobertura(mensaje, historial) and any(normalizar(k) in texto for k in POSTVENTA_KW):
+    actual = normalizar(mensaje or "")
+    if tipo_mensaje_social(mensaje):
+        return "desconocido"
+    if es_postventa_actual(mensaje):
         return "postventa"
-    if any(normalizar(k) in texto for k in LICITACION_KW):
-        return "licitacion"
-    if any(normalizar(k) in texto for k in INSTITUCION_KW):
-        return "institucion"
-    if any(normalizar(k) in texto for k in PARTICULAR_KW):
+    # Priorizar el contexto explícito del turno actual. El tipo de cliente no
+    # debe heredarse del texto de José ni de la intención de postventa previa.
+    if re.search(r"\b(?:me operaron|me opere|me operan|me recetaron|me indicaron|soy paciente)\b", actual):
         return "particular"
-    if any(normalizar(k) in texto for k in PROFESIONAL_KW):
-        return "profesional_salud"
     tipo_clf = (clasificador or {}).get("tipo_cliente")
-    if tipo_clf in {"particular", "profesional_salud", "institucion", "licitacion", "postventa"}:
+    if _contiene_kw(actual, LICITACION_KW):
+        return "licitacion"
+    if _contiene_kw(actual, INSTITUCION_KW):
+        return "institucion"
+    # No asumir que alguien es profesional solo por mencionar una consulta,
+    # rehabilitación, pacientes o al médico tratante.
+    if re.search(r"\b(?:soy|trabajo como|me dedico a|somos)\s+(?:un[ao]? )?(?:kinesiolog[oa]|terapeuta|fisiatra|traumatolog[oa]|doctor[ a]?|medic[oa]|profesional)\b", actual):
+        return "profesional_salud"
+    if _contiene_kw(actual, [k for k in PARTICULAR_KW if k not in {"comprar online", "tienda online"}]):
+        return "particular"
+    if tipo_clf in {"particular", "profesional_salud", "institucion", "licitacion"}:
         return tipo_clf
+    # Un clasificador que arrastra postventa no puede disparar ese canal.
+    if tipo_clf == "postventa":
+        return "desconocido"
     segmento = (clasificador or {}).get("segmento", "")
     score = float((clasificador or {}).get("score_final", (clasificador or {}).get("score", 50)) or 50)
     if segmento in {"profesional", "medico", "especialista"} or score >= 61:
         return "profesional_salud"
+    # Solo como respaldo: evidencia de perfil explícita en mensajes del usuario.
+    for m in reversed((historial or [])[-6:]):
+        if m.get("role") != "user":
+            continue
+        previo = normalizar(str(m.get("content", "")))
+        if _contiene_kw(previo, PARTICULAR_KW):
+            return "particular"
+        if _contiene_kw(previo, INSTITUCION_KW):
+            return "institucion"
+        if re.search(r"\bsoy (?:un[ao]? )?(?:kinesiolog[oa]|medic[oa]|terapeuta|fisiatra|doctor[ a]?)\b", previo):
+            return "profesional_salud"
     return "desconocido"
 
 
 def inferir_intencion(mensaje: str, tipo_cliente: str, historial: list | None = None) -> str:
     texto = normalizar(mensaje or "")
+    social = tipo_mensaje_social(mensaje)
+    if social:
+        return social
     if es_consulta_reembolso_cobertura(mensaje, historial):
         return "reembolso_cobertura"
-    if tipo_cliente == "postventa" or any(normalizar(k) in texto for k in POSTVENTA_KW):
+    if es_postventa_actual(mensaje):
         return "postventa"
-    if tipo_cliente == "licitacion" or any(normalizar(k) in texto for k in LICITACION_KW):
+    if _contiene_kw(texto, LICITACION_KW):
         return "licitacion"
-    if any(normalizar(k) in texto for k in COMPRA_RAPIDA_KW):
+    if _contiene_kw(texto, COMPRA_RAPIDA_KW):
         return "compra_rapida"
-    if any(normalizar(k) in texto for k in COTIZACION_KW):
+    if _contiene_kw(texto, COTIZACION_KW):
         return "cotizacion" if tipo_cliente in {"profesional_salud", "institucion", "licitacion"} else "compra_producto"
     return "consulta_producto"
 
@@ -188,9 +248,11 @@ def resolver_derivacion(mensaje: str, clasificador: dict | None, historial: list
     soporte_url = commercial_policy.get("postventa", {}).get("url", "")
 
     canal, accion, destino, permite_tienda = "nurturing", "hacer_una_pregunta_de_calificacion", None, False
-    if intencion == "reembolso_cobertura":
+    if intencion in {"saludo", "cierre"}:
+        canal, accion = "nurturing", intencion
+    elif intencion == "reembolso_cobertura":
         canal, accion = "informacion_reembolso", "responder_politica_reembolso"
-    elif tipo_cliente == "postventa" or intencion == "postventa":
+    elif intencion == "postventa":
         canal, accion, destino = "postventa", "derivar_formulario_soporte", soporte_url
     elif tipo_cliente in {"institucion", "licitacion", "profesional_salud"} or intencion == "licitacion":
         canal, accion, destino = "ventas_b2b", "capturar_contacto_y_derivar_tzordan", destino_ventas
