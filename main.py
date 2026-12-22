@@ -1,5 +1,5 @@
 """
-Dr's Choice WhatsApp + Web Chatbot Backend v3.1.2
+Dr's Choice WhatsApp + Web Chatbot Backend v3.1.3
 Stack: FastAPI + Anthropic + Voyage AI (RAG)
 Deploy: Railway
 
@@ -825,7 +825,7 @@ def consulta_rag_del_turno(mensaje: str, historial: list) -> str:
 def health():
     return {
         "status": "ok",
-        "version": "3.1.2",
+        "version": "3.1.3",
         "fichas": len(CATALOGO.rows),
         "chunks": len(METADATOS),
         "top_k": TOP_K,

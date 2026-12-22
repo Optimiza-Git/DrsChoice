@@ -573,12 +573,12 @@ def resolver(s, msg, clf, cat, policy, rules, phone):
                 s["oferta"] = True
                 return (
                     r,
-                    "Gracias por aclararlo. No puedo confirmar ese modelo en la web. ¿Quieres que comparemos las alternativas del catálogo o prefieres consultar a Ventas?",
+                    "Gracias por aclararlo. No puedo confirmar ese modelo en la web. ¿Quieres que comparemos las alternativas de nuestro catálogo o prefieres consultar a Ventas?",
                 )
             s["discrepancia"] = True
             return r, listado(
                 evidence[:3],
-                intro="No puedo confirmar esa publicación. Estas otras opciones tienen ficha en el catálogo.",
+                intro="No puedo confirmar esa publicación. Estas otras opciones figuran en nuestro catálogo.",
             )
         return (
             r,
@@ -616,7 +616,7 @@ def resolver(s, msg, clf, cat, policy, rules, phone):
         s["opciones"] = [p["id"] for p in por_modelo(rows)]
         answer = listado(rows, total=True)
         if len(s["historial"]) and answer == s["historial"][-1]["content"] and rows:
-            answer = f"Son {len(rows)} fichas en la fuente consultada. ¿Quieres que compare alguna en particular?"
+            answer = f"Son {len(rows)} fichas en nuestro catálogo. ¿Quieres que compare alguna en particular?"
         return r, answer
     if re.search(COMPARE, t) and (before or rows):
         return r, listado(
@@ -684,12 +684,9 @@ def resolver(s, msg, clf, cat, policy, rules, phone):
                 )
             )
         s["opciones"] = [p["id"] for p in choices[:3]]
-        intro = (
-            "Ventas debe confirmar las condiciones para instituciones. Estas son algunas opciones."
-            if re.search(PRICE, t)
-            else "Estas opciones del catálogo pueden servir para comparar."
-        )
-        answer = listado(choices[:3], comparar=True, intro=intro)
+        answer = listado(choices[:3], comparar=True)
+        if re.search(PRICE, t):
+            answer = "Ventas debe confirmar las condiciones para instituciones. " + answer
         if group == "ondas de choque":
             answer += "\n¿Buscas un equipo radial, focal o necesitas comparar ambas modalidades?"
         elif group == "trotadoras":
@@ -740,7 +737,7 @@ def resolver(s, msg, clf, cat, policy, rules, phone):
     if group == "trotadoras" and not item and re.search(r"\b(?:modelo|mercury)\b", t):
         return (
             r,
-            "No puedo identificar ese modelo con certeza en el catálogo. ¿Quieres ver las fichas de trotadoras que puedo consultar?",
+            "No puedo identificar ese modelo con certeza en nuestro catálogo. ¿Quieres ver las fichas de trotadoras que puedo consultar?",
         )
     if item and not re.search(r"competencia|mejor que|vs\b", t):
         s["opciones"] = [item["id"]]

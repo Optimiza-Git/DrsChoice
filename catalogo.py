@@ -346,48 +346,116 @@ def por_modelo(rows):
     return result
 
 
+def titulo_ficha(p):
+    """Separa la marca para mostrarla, sin modificar el nombre ni el id del catálogo."""
+    nombre = " ".join(p["nombre"].split())
+    marca = " ".join(str(p.get("marca") or "").split())
+    if (
+        not marca
+        or clean(marca) in {"n a", "sin marca", "sin dato", "no aplica"}
+        or re.search(r"[$@]|https?://|stock|precio|…|\.{3}|\bCLP\b", marca, re.I)
+    ):
+        return nombre
+
+    # «HUR» es una palabra en «Cardio HUR». «Saebo» forma parte de «SaeboGlove».
+    patron = r"(?<!\w)" + re.escape(marca) + r"(?:[®™])?(?!\w)"
+    coincidencia = re.search(patron, nombre, re.I)
+    if not coincidencia:
+        return f"{nombre} · {marca}"
+    base = nombre[: coincidencia.start()].strip(" ,·:–—-")
+    modelo = nombre[coincidencia.end() :].strip(" ,·:–—-")
+    if not base:
+        return f"{modelo} · {marca}" if modelo else nombre
+    # No separar nombres comerciales compuestos, como «MOTOmed Loop».
+    base = re.sub(r"\s+de$", "", base, flags=re.I)
+    return (
+        f"{base} · {nombre[coincidencia.start() :]}" if modelo else f"{base} · {marca}"
+    )
+
+
+def descripcion_breve(p):
+    """Usa una frase completa y segura. Si no cabe, intenta el campo alternativo."""
+    if "masterpuls one" in p["id"] and "radial" in clean(
+        p.get("especificaciones_tecnicas")
+    ):
+        return "Equipo de ondas de choque radiales."
+
+    for campo in ("descripcion", "aplicaciones_terapias"):
+        raw = p.get(campo)
+        if not isinstance(raw, str):
+            continue
+        texto = " ".join(raw.split())
+        frase = re.split(r"(?<=[.!?])\s+", texto, maxsplit=1)[0]
+        if not frase or re.search(
+            r"[$@]|https?|stock|precio|disponib|el mejor|el mas|lider|mas avanzado|mas versatil|"
+            r"transforma|innovador|vanguardia|#1|numero uno|\bclp\b|\bpesos\b|…|\.{3}",
+            normalizar(frase),
+        ):
+            continue
+
+        # En algunas fichas la oración inicial repite nombre, serie y marca.
+        nombre = p["nombre"].strip()
+        if frase.casefold().startswith(nombre.casefold()):
+            resto = frase[len(nombre) :]
+            sujeto = re.fullmatch(
+                r"(?: series)?(?: de [^,.;:]{1,40})? es un(?:a)? (.+)", resto, re.I
+            )
+            if sujeto:
+                frase = sujeto[1][0].upper() + sujeto[1][1:]
+        frase = re.sub(
+            r" diseñad[ao] para satisfacer las exigencias de ",
+            " para ",
+            frase,
+            flags=re.I,
+        )
+        if (
+            len(frase) > 215
+            or frase.endswith((",", ";", ":", "–", "—", "-"))
+            or re.search(
+                r"\b(para|por|con|de|del|y|o|que|un|una|en|la|el|los|las)$",
+                clean(frase),
+            )
+        ):
+            continue
+        return frase if frase.endswith((".", "!", "?")) else frase + "."
+    return ""
+
+
 def listado(rows, total=False, comparar=False, intro=""):
     if not rows:
-        return "No encuentro una ficha que lo confirme en el catálogo que tengo. ¿Me compartes el nombre exacto o el enlace?"
+        return "No encuentro una ficha que lo confirme en nuestro catálogo. ¿Me compartes el nombre exacto o el enlace?"
     if total:
         n = len(rows)
         rows = por_modelo(rows)
-        intro = f"El catálogo que consulto contiene {n} fichas. La cantidad en la web puede variar."
+        grupo = f"{n} fichas" if n != 1 else "1 ficha"
+        intro = (
+            f"Encontré {grupo} en nuestro catálogo. La cantidad en la web puede variar."
+        )
         if n != len(rows):
-            intro = f"Encontré {n} fichas. Agrupé las que repiten el mismo modelo en {len(rows)} opciones."
-    out = [intro or "Estas son las opciones que puedo identificar en el catálogo."]
-    for i, p in enumerate(rows, 1):
-        name = p["nombre"]
-        brand = p.get("marca")
-        if (
-            brand
-            and clean(brand) not in clean(name)
-            and not re.search(r"[$@]|https?://|stock|precio", str(brand), re.I)
-        ):
-            name += " · " + str(brand)
-        if comparar:
-            desc = p.get("descripcion") or p.get("aplicaciones_terapias") or ""
-            if re.search(
-                "mas versatil|lider|transforma|innovador|vanguardia", normalizar(desc)
-            ):
-                desc = p.get("aplicaciones_terapias") or ""
-            desc = re.split(r"(?<=[.!?])\s+", " ".join(str(desc).split()))[0].strip()
-            if "masterpuls one" in p["id"] and "radial" in clean(
-                p.get("especificaciones_tecnicas")
-            ):
-                desc = "Equipo de ondas de choque radiales."
-            if desc and not re.search(
-                r"[$@]|https?|stock|precio|disponib|el mejor|el mas|lider|mas avanzado|#1|numero uno|\bclp\b|\bpesos\b",
-                normalizar(desc),
-            ):
-                name += " — " + (
-                    desc if len(desc) < 126 else desc[:122].rsplit(" ", 1)[0] + "…"
-                )
-        line = f"{i}. {name}"
-        if len("\n".join(out)) + len(line) > 1370:
-            out.append(
-                "Hay más fichas. ¿Qué característica te interesa para acotar la lista?"
-            )
+            opciones = f"{len(rows)} opciones" if len(rows) != 1 else "1 opción"
+            intro = f"Encontré {grupo} en nuestro catálogo. Agrupé las que repiten el mismo modelo en {opciones}."
+    if not intro:
+        opciones = "esta opción" if len(rows) == 1 else "estas opciones"
+        intro = f"Encontré {opciones} en nuestro catálogo."
+
+    # Si el detalle desborda el mensaje, conservar primero los nombres y las marcas.
+    titulos = [f"{i}. {titulo_ficha(p)}" for i, p in enumerate(rows, 1)]
+    limite = 1370
+    if comparar:
+        detalles = [
+            f"{titulo} — {desc}" if (desc := descripcion_breve(p)) else titulo
+            for titulo, p in zip(titulos, rows)
+        ]
+        completo = "\n".join([intro, *detalles])
+        if len(completo) <= limite:
+            return completo
+    salida = "\n".join([intro, *titulos])
+    if len(salida) <= limite:
+        return salida
+    aviso = "Hay más fichas. ¿Qué característica te interesa para acotar la lista?"
+    lineas = [intro]
+    for titulo in titulos:
+        if len("\n".join([*lineas, titulo, aviso])) > limite:
             break
-        out.append(line)
-    return "\n".join(out)
+        lineas.append(titulo)
+    return "\n".join([*lineas, aviso])

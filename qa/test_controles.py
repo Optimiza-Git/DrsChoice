@@ -249,7 +249,7 @@ class Controles(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(r.status_code, 200)
             self.m.twilio_client.messages.create.assert_called_once()
-            self.assertEqual((await client.get("/")).json()["version"], "3.1.2")
+            self.assertEqual((await client.get("/")).json()["version"], "3.1.3")
 
     async def test_no_promesa(self):
         self.m.mock_text = (

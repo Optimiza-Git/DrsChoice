@@ -81,9 +81,11 @@ Archivos de reglas:
 
 La URL configurada corresponde al enlace **Soporte** publicado en `drchoice.cl` y apunta al formulario Freshworks.
 
-## José 3.1.2 · Claude Sonnet 5.6
+## José 3.1.3 · Claude Sonnet 5.6
 
-La versión 3.1.2 incluye la corrección del bucle de Soporte. Distingue entre una ficha que falta en la web y una solicitud de postventa. Un saludo independiente o un cierre permite iniciar una consulta nueva. Una cotización guarda los datos aportados por el usuario y conserva sus correcciones.
+En los listados, José usa «nuestro catálogo», separa producto y marca con «·» y muestra únicamente descripciones completas. Si falta la marca, conserva el nombre de la ficha.
+
+La versión 3.1.3 incluye la corrección del bucle de Soporte. Distingue entre una ficha que falta en la web y una solicitud de postventa. Un saludo independiente o un cierre permite iniciar una consulta nueva. Una cotización guarda los datos aportados por el usuario y conserva sus correcciones.
 
 El clasificador, José, Cipher y Claudia comparten `modelo.llm` en `config.json`. La configuración usa `claude-sonnet-5-6` y el cliente de Messages de `claude_api.py`. Mantén `ANTHROPIC_API_KEY` en el entorno. Voyage sigue a cargo de los vectores.
 
@@ -108,7 +110,7 @@ La prueba optativa `python -m qa.probar_sonnet` realiza una consulta ficticia a 
 
 Antes de reemplazar una instancia, respaldar `drschoice_metrics.db` si se deben conservar los registros. La base se escribe en el directorio de trabajo. Este cambio mantiene el esquema y deja los envíos por correo desactivados.
 
-Tras el despliegue, consultar `GET /` y comprobar `version` igual a `3.1.2` y `model` igual a `claude-sonnet-5-6`. Probar «Busco una trotadora» y comprobar los estados de `claude.clasificador` y `claude.jose`. Probar «Quiero cotizar una trotadora Pluto» para verificar también `claude.claudia`. Solo ciertas entradas requieren Cipher. El estado de cada tarea corresponde al proceso actual.
+Tras el despliegue, consultar `GET /` y comprobar `version` igual a `3.1.3` y `model` igual a `claude-sonnet-5-6`. Probar «Busco una trotadora» y comprobar los estados de `claude.clasificador` y `claude.jose`. Probar «Quiero cotizar una trotadora Pluto» para verificar también `claude.claudia`. Solo ciertas entradas requieren Cipher. El estado de cada tarea corresponde al proceso actual.
 
 - `sin_prueba` indica que la tarea aún no ha consultado al modelo.
 - `ok` indica que se confirmó el modelo y el formato esperado en la última respuesta de esa tarea.
