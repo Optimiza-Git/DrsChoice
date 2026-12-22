@@ -275,3 +275,30 @@ class Controles(unittest.IsolatedAsyncioTestCase):
         await self.send("Rancagua")
         await self.send("no tengo correo")
         self.assertIn("email", de_bd(self.m)["omitidos"])
+
+    async def test_cotizacion_con_consulta_sobre_instrucciones(self):
+        texto = "Ahora quiero cotizar 2 MOTOmed Loop para un hospital. ¿Incluyen instrucciones de uso?"
+        r = await self.send(texto)
+        self.assertEqual(r["routing"]["canal_recomendado"], "ventas_b2b")
+        for parte in ("MOTOmed Loop", "2 unidades", "Ventas", "instrucciones de uso", "nombre"):
+            self.assertIn(parte, r["reply"])
+        self.assertIn("instrucciones de uso", de_bd(self.m)["resumen_necesidad"])
+        self.assertNotIn("myfreshworks", r["reply"])
+        self.assertNotIn("ya envié", r["reply"].lower())
+
+    async def test_pregunta_por_manual_en_turno_siguiente(self):
+        await self.send("Quiero cotizar 2 MOTOmed Loop para un hospital")
+        r = await self.send("Viene con un manual")
+        self.assertIn("instrucciones de uso", r["reply"])
+        self.assertIn("nombre", r["reply"])
+        d = de_bd(self.m)
+        self.assertFalse(d.get("nombre"))
+        self.assertIn("2 MOTOmed Loop", d["resumen_necesidad"])
+        self.assertIn("manual", d["resumen_necesidad"])
+        r = await self.send("Mi nombre es Camila")
+        self.assertNotIn("instrucciones de uso", r["reply"])
+        self.assertEqual(de_bd(self.m)["nombre"], "Camila")
+
+    async def test_terapia_manual_no_es_documentacion(self):
+        r = await self.send("Quiero cotizar una camilla de terapia manual")
+        self.assertNotIn("instrucciones de uso", r["reply"])

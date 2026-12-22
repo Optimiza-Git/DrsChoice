@@ -34,6 +34,10 @@ PRICE = r"\b(?:preci\w*|valor(?:es)?|presupuesto|cuanto (?:cuesta\w*|sale\w*|val
 QUOTE = r"\b(?:cotizar|cotizacion\w*|presupuesto para|quiero que me (?:llamen|contacten)|hablar con (?:ventas|un ejecutivo|un representante)|pedir una demo)\b"
 PATIENT = r"\b(?:me operaron|me opere|operacion de|recien operad[oa]|postoperatori\w*|(?:tras|despues de) (?:una |la |mi )?(?:operacion|cirugia)|me hicieron (?:una |la )?cirugia)\b"
 DECLINE = r"\b(?:no (?:tengo|uso|quiero dar|doy|voy a dar)|prefiero no|sin correo|no se aun|por definir|omitir|saltar)\b"
+PREGUNTA_MANUAL = re.compile(
+    r"\b(?:incluyen?|traen?|vienen? con|entregan?|adjuntan?|cuentan? con) "
+    r"(?:(?:un|el|las|sus) )?(?:manual(?:es)?|instrucciones)(?: de uso)?\b"
+)
 SALE_FIELDS = {
     "nombre": "¿A qué nombre preparo la solicitud?",
     "institucion": "¿Para qué institución o consulta trabajas?",
@@ -195,6 +199,7 @@ def capturar(s, msg, clf, route, policy):
     if (
         pending not in saved
         and pending in {"nombre", "institucion", "ciudad", "uso", "plazo"}
+        and not PREGUNTA_MANUAL.search(t)
         and not re.search(DECLINE, t)
         and not errors
         and not re.search(
@@ -485,7 +490,12 @@ def resolver(s, msg, clf, cat, policy, rules, phone):
         s.setdefault(
             "necesidad", (preceding[0] if accepted and preceding else msg)[:300]
         )
+    consulta_manual = s.get("cotizando") and PREGUNTA_MANUAL.search(t)
     if s.get("cotizando"):
+        if consulta_manual and not PREGUNTA_MANUAL.search(normalizar(s["necesidad"])):
+            # Registrar la consulta de seguimiento sin copiar otros datos del turno.
+            nota = " Confirmar si incluye manual de uso."
+            s["necesidad"] = s["necesidad"][: 300 - len(nota)] + nota
         r.update(
             canal_recomendado="ventas_b2b",
             permite_tienda_online=False,
@@ -724,6 +734,8 @@ def resolver(s, msg, clf, cat, policy, rules, phone):
                 )
         if "ciudad" in s["campos"] and "es en " in t:
             prefix = "Gracias, tengo la ciudad del proyecto. "
+        if consulta_manual:
+            prefix += "Dejé anotada tu consulta para que Ventas confirme si se incluyen las instrucciones de uso. "
         return r, prefix + pregunta_venta(s, missing)
     if group == "trotadoras" and not item and re.search(r"\b(?:modelo|mercury)\b", t):
         return (
