@@ -54,7 +54,7 @@ Reglas vigentes:
 - Los precios o rangos internos solo se usan para calificar presupuesto, perfil y potencial del lead.
 - Si el usuario es particular y el producto tiene URL de tienda online, José puede compartir el link y recordar que puede comprarlo en tienda.
 - Si el usuario es profesional, institución, clínica, hospital, centro de rehabilitación o licitación, José no deriva a tienda online: captura datos y deriva a representante.
-- Las oportunidades B2B se derivan internamente a `tzordan@doctorchoice.cl` para asignación de representante.
+- Las oportunidades B2B se registran para su asignación manual por Ventas. La dirección configurada identifica el destino previsto.
 - Postventa, garantía, reparación o soporte técnico se deriva al formulario web `Soporte`.
 - Imágenes o archivos adjuntos no se procesan por ahora; José pide un link o descripción breve.
 
@@ -81,14 +81,37 @@ Archivos de reglas:
 
 La URL configurada corresponde al enlace **Soporte** publicado en `drchoice.cl` y apunta al formulario Freshworks.
 
-## Hotfix 3.0.1 — 2026-11-30: bucle de postventa
+## José 3.1.2 · Claude Sonnet 5.6
 
-- El routing de postventa exige evidencia en el mensaje actual, no en las respuestas de José ni en la clasificación anterior. Los saludos y cierres se resuelven sin llamadas a embeddings/LLM.
-- Un saludo independiente reinicia el contexto activo, un cierre marca la sesión cerrada y un cambio explícito de tema o la expiración de `memoria.session_timeout_horas` inicia una conversación nueva. La primera interacción de un proceso nuevo también comienza una sesión nueva. Los registros históricos en SQLite se conservan. Las métricas pueden contar más conversaciones que antes, dado que ya no se agrupan indefinidamente por teléfono.
-- Una consulta posterior distinta de postventa limpia el contexto activo de ese canal; no borra los turnos registrados. Las referencias de repreguntas comerciales se usan para buscar en el catálogo, no como evidencia de que exista un modelo.
-- Solo se recomiendan modelos respaldados por el catálogo recuperado (regla de prompt, no verificación externa de inventario). Se bloquea el enlace de Soporte si el mensaje actual no expresa una intención de postventa. Ante un caso ambiguo se pide aclaración.
-- El envío de correo sigue fuera de alcance. Este hotfix parte del paquete de la segunda ronda del 30/09/2026; si la rama desplegada contiene cambios posteriores, revisar el diff antes de reemplazar.
+La versión 3.1.2 incluye la corrección del bucle de Soporte. Distingue entre una ficha que falta en la web y una solicitud de postventa. Un saludo independiente o un cierre permite iniciar una consulta nueva. Una cotización guarda los datos aportados por el usuario y conserva sus correcciones.
 
-### Aplicación
+El clasificador, José, Cipher y Claudia comparten `modelo.llm` en `config.json`. La configuración usa `claude-sonnet-5-6` y el cliente de Messages de `claude_api.py`. Mantén `ANTHROPIC_API_KEY` en el entorno. Voyage sigue a cargo de los vectores.
 
-Reemplazar `main.py`, `lead_router.py`, `eval_cases.json` y `README.md` en la rama desplegada. Agregar `test_hotfix.py` (pruebas locales, sin claves). No reemplazar otros archivos, ni regenerar el KB por este hotfix. Ejecutar `python -m unittest -v test_hotfix.py` y `python -m py_compile main.py lead_router.py`. Hacer commit/push y verificar el redeploy en Railway. `GET /` debe devolver `version: 3.0.1-routing-hotfix`. Repetir desde el mismo número las secuencias de `eval_cases.json` y verificar también soporte y reembolsos reales. Las pruebas locales simulan las llamadas externas y la persistencia; no sustituyen la prueba de extremo a extremo de WhatsApp/Railway.
+### Catálogo
+
+Cuando hay fichas de Excel para una familia, José las usa para contar, comparar y resolver modelos sin duplicarlos con los del catálogo histórico. La cantidad refleja la fuente cargada. La disponibilidad y la publicación actual en la web requieren validación comercial. Mantén el Excel original en `data/`. Si un enlace de compra está detrás de un título de Excel, el agente compara fila, producto, ficha web, título, canal y dominio antes de ofrecerlo. Si la coincidencia falla, omite el enlace.
+
+### Pruebas previas al despliegue
+
+Ejecutar en la raíz del repositorio con las dependencias de `requirements.txt` instaladas.
+
+```bash
+python -m unittest discover -v
+python -m qa.revisar_catalogo knowledge_base.json
+```
+
+Las pruebas usan el catálogo de la rama y una base SQLite temporal. Las respuestas de Anthropic, los vectores y el envío por Twilio se simulan. Algunos controles fijan cantidades del catálogo actual para detectar cambios de fuente. Revisarlos si se actualiza el Excel.
+
+La prueba optativa `python -m qa.probar_sonnet` realiza una consulta ficticia a Anthropic con la clave del entorno. Consume tokens. No envía WhatsApp ni crea un lead.
+
+### Despliegue y verificación
+
+Antes de reemplazar una instancia, respaldar `drschoice_metrics.db` si se deben conservar los registros. La base se escribe en el directorio de trabajo. Este cambio mantiene el esquema y deja los envíos por correo desactivados.
+
+Tras el despliegue, consultar `GET /` y comprobar `version` igual a `3.1.2` y `model` igual a `claude-sonnet-5-6`. Probar «Busco una trotadora» y comprobar los estados de `claude.clasificador` y `claude.jose`. Probar «Quiero cotizar una trotadora Pluto» para verificar también `claude.claudia`. Solo ciertas entradas requieren Cipher. El estado de cada tarea corresponde al proceso actual.
+
+- `sin_prueba` indica que la tarea aún no ha consultado al modelo.
+- `ok` indica que se confirmó el modelo y el formato esperado en la última respuesta de esa tarea.
+- `error` o `formato_invalido` requieren revisar los registros técnicos. La aplicación puede ofrecer respuestas locales aunque haya fallado una llamada.
+
+Si se necesita volver al modelo anterior, cambiar `modelo.llm` a `claude-sonnet-4-6`, volver a desplegar y repetir las comprobaciones.

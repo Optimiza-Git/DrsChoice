@@ -1,5 +1,5 @@
 {
-  "version": "2026-09-30",
+  "version": "3.1.2",
   "destinos": {
     "ventas_b2b": "tzordan@doctorchoice.cl",
     "tienda_online": "url_tienda_online_del_producto",
@@ -30,15 +30,7 @@
       "intencion": "compra_producto",
       "condicion": "producto_sin_url_tienda_online_o_necesidad_no_clara",
       "canal_recomendado": "ventas_b2b",
-      "accion": "capturar_contacto_y_derivar_tzordan"
-    },
-    {
-      "id": "profesional_compra_rapida_tienda",
-      "tipo_cliente": "profesional_independiente",
-      "intencion": "compra_rapida",
-      "condicion": "producto_con_url_tienda_online_y_sin_requerimiento_de_cotizacion",
-      "canal_recomendado": "tienda_online",
-      "accion": "enviar_link_tienda_si_existe"
+      "accion": "preparar_solicitud_sin_envio"
     },
     {
       "id": "profesional_cotizacion",
@@ -46,7 +38,7 @@
       "intencion": "cotizacion",
       "condicion": "cotiza_o_requiere_representante",
       "canal_recomendado": "ventas_b2b",
-      "accion": "capturar_contacto_y_derivar_tzordan"
+      "accion": "preparar_solicitud_sin_envio"
     },
     {
       "id": "institucion_cotizacion",
