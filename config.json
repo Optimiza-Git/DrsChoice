@@ -1,10 +1,10 @@
 {
   "_descripcion": "Parámetros de configuración del sistema Dr's Choice. Editar aquí sin tocar el código.",
-  "_ultima_revision": "2026-09-30",
+  "_ultima_revision": "2026-12-22",
   "modelo": {
-    "llm": "claude-sonnet-4-6",
+    "llm": "claude-sonnet-5-6",
     "embeddings": "voyage-4-lite",
-    "nota": "Cambiar solo si Anthropic lanza una versión nueva recomendada"
+    "nota": "Modelo para las cuatro tareas de José. Los límites de salida de Sonnet 5.6 se ajustan en claude_api.py."
   },
   "rag": {
     "top_k": 10,
